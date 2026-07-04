@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spese-tracking-v1';
+const CACHE_NAME = 'spese-tracking-v2';
 const STATIC_ASSETS = [
   './fonts/Fraunces-Regular.woff2',
   './fonts/Fraunces-SemiBold.woff2',

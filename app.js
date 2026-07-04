@@ -3,11 +3,11 @@ const STORAGE_KEY = 'spese-tracking-v1';
 const COLORS = { sage: '#8FA888', clay: '#C97B63', maroon: '#8B3A3A' };
 
 const DEFAULT_CATEGORIES = [
-  { id: 'casa', name: 'Casa', emoji: '🏠', budget: 0, keywords: ['affitto','bolletta','bollette','luce','gas','acqua','assicurazione','internet','wifi','condominio'] },
-  { id: 'trasporti', name: 'Trasporti', emoji: '🚗', budget: 0, keywords: ['benzina','treno','taxi','bus','autobus','uber','grab','parcheggio'] },
-  { id: 'spesa', name: 'Spesa', emoji: '🛒', budget: 0, keywords: ['supermercato','spesa','grocery','detergente','market','alimentari','farmacia'] },
-  { id: 'ristoranti', name: 'Ristoranti e svago', emoji: '🍴', budget: 0, keywords: ['ristorante','pizzeria','bar','caffe','cinema','teatro','aperitivo','gelato','pranzo','cena'] },
-  { id: 'extra', name: 'Extra', emoji: '✨', budget: 0, keywords: ['regalo','imprevisto','viaggio','abbonamento'] },
+  { id: 'casa', name: 'Casa', emoji: '🏠', budget: 0, keywords: ['affitto','bolletta','bollette','luce','gas','acqua','assicurazione','internet','wifi','condominio','rent','bill','bills','electricity','water','insurance'] },
+  { id: 'trasporti', name: 'Trasporti', emoji: '🚗', budget: 0, keywords: ['benzina','treno','taxi','bus','autobus','uber','grab','parcheggio','petrol','gasoline','fuel','train','parking','flight'] },
+  { id: 'spesa', name: 'Spesa', emoji: '🛒', budget: 0, keywords: ['supermercato','spesa','grocery','detergente','market','alimentari','farmacia','supermarket','groceries','pharmacy'] },
+  { id: 'ristoranti', name: 'Ristoranti e svago', emoji: '🍴', budget: 0, keywords: ['ristorante','pizzeria','bar','caffe','cinema','teatro','aperitivo','gelato','pranzo','cena','restaurant','pizza','coffee','dinner','lunch','breakfast','brunch','drinks','ice cream'] },
+  { id: 'extra', name: 'Extra', emoji: '✨', budget: 0, keywords: ['regalo','imprevisto','viaggio','abbonamento','gift','trip','travel','subscription','massage'] },
 ];
 
 const PAY_ICONS = {
@@ -19,16 +19,23 @@ let DATA = loadData();
 let CATEGORIES = DATA.categories && DATA.categories.length ? DATA.categories : [...DEFAULT_CATEGORIES];
 if (!DATA.categories || !DATA.categories.length) { DATA.categories = CATEGORIES; saveData(); }
 
+// merge new default keywords into categories already saved on this device
+DEFAULT_CATEGORIES.forEach(def => {
+  const cat = CATEGORIES.find(c => c.id === def.id);
+  if (cat) cat.keywords = Array.from(new Set([...(cat.keywords || []), ...def.keywords]));
+});
+saveData();
+
 const state = { view: 'dashboard', month: currentMonthKey(), category: null, editingId: null };
 
 function loadData() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { expenses: [], categories: [], exchangeRate: null };
+    if (!raw) return { expenses: [], categories: [], exchangeRate: null, voiceLang: null };
     const parsed = JSON.parse(raw);
-    return { expenses: parsed.expenses || [], categories: parsed.categories || [], exchangeRate: parsed.exchangeRate || null };
+    return { expenses: parsed.expenses || [], categories: parsed.categories || [], exchangeRate: parsed.exchangeRate || null, voiceLang: parsed.voiceLang || null };
   } catch (e) {
-    return { expenses: [], categories: [], exchangeRate: null };
+    return { expenses: [], categories: [], exchangeRate: null, voiceLang: null };
   }
 }
 function saveData() {
@@ -144,10 +151,48 @@ function categoryCenterHTML(cat) {
   return `<div class="cat-emoji-display">${cat.emoji}</div>`;
 }
 
+const MONTH_WORDS = {
+  gennaio: 1, febbraio: 2, marzo: 3, aprile: 4, maggio: 5, giugno: 6, luglio: 7, agosto: 8, settembre: 9, ottobre: 10, novembre: 11, dicembre: 12,
+  january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+};
+const MONTH_NAMES_RE = Object.keys(MONTH_WORDS).join('|');
+
+function isoFromParts(year, month, day) {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 function parseQuickInput(text) {
   let working = ' ' + text.trim() + ' ';
   let date = todayISO();
   let amount = null;
+
+  const relMatch = working.match(/\b(ieri|oggi|l'altro ieri|altroieri|yesterday|today)\b/i);
+  if (relMatch) {
+    const word = relMatch[1].toLowerCase();
+    const d = new Date();
+    if (word === 'ieri' || word === 'yesterday') d.setDate(d.getDate() - 1);
+    else if (word !== 'oggi' && word !== 'today') d.setDate(d.getDate() - 2);
+    date = isoFromParts(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    working = working.replace(relMatch[0], ' ');
+  }
+
+  // "il 22 settembre" / "22 september" (day first) or "september 22" (month first)
+  let wordDateMatch = working.match(new RegExp(`\\b(?:il\\s+|on\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_NAMES_RE})\\b`, 'i'));
+  let day = null, month = null;
+  if (wordDateMatch) {
+    day = parseInt(wordDateMatch[1], 10);
+    month = MONTH_WORDS[wordDateMatch[2].toLowerCase()];
+  } else {
+    wordDateMatch = working.match(new RegExp(`\\b(?:on\\s+)?(${MONTH_NAMES_RE})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'i'));
+    if (wordDateMatch) {
+      day = parseInt(wordDateMatch[2], 10);
+      month = MONTH_WORDS[wordDateMatch[1].toLowerCase()];
+    }
+  }
+  if (wordDateMatch && day >= 1 && day <= 31) {
+    date = isoFromParts(new Date().getFullYear(), month, day);
+    working = working.replace(wordDateMatch[0], ' ');
+  }
 
   const dateMatch = working.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
   if (dateMatch) {
@@ -160,13 +205,13 @@ function parseQuickInput(text) {
     }
   }
 
-  const amountMatch = working.match(/(\d+(?:[.,]\d{1,2})?)/);
+  const amountMatch = working.match(/(\d+(?:[.,]\d{1,2})?)\s*(?:€|euros|euro|eur)?/i);
   if (amountMatch) {
     amount = parseFloat(amountMatch[1].replace(',', '.'));
     working = working.replace(amountMatch[0], ' ');
   }
 
-  const note = working.replace(/\s+/g, ' ').trim();
+  const note = working.replace(/€/g, ' ').replace(/\b(euros|euro|eur)\b/gi, ' ').replace(/\s+/g, ' ').trim();
   const lower = note.toLowerCase();
   let category = null;
   for (const cat of CATEGORIES) {
@@ -363,6 +408,82 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2500);
 }
 
+function applyParsedToQuickForm(text) {
+  const parsed = parseQuickInput(text);
+  document.getElementById('quick-note').value = parsed.note;
+  if (parsed.amount != null) document.getElementById('quick-amount').value = parsed.amount;
+  if (parsed.date) document.getElementById('quick-date').value = parsed.date;
+  if (parsed.category) renderCategoryChips('quick-category-chips', parsed.category);
+  const cat = CATEGORIES.find(c => c.id === parsed.category);
+  document.getElementById('quick-preview').textContent = parsed.amount != null
+    ? `${euro(parsed.amount)} · ${cat ? cat.emoji + ' ' + cat.name : 'scegli categoria'} · ${formatDateShort(parsed.date)}`
+    : '';
+}
+
+let recognition = null;
+let listening = false;
+
+function voiceLang() {
+  return DATA.voiceLang || 'it-IT';
+}
+
+function setListening(on) {
+  listening = on;
+  const btn = document.getElementById('btn-voice');
+  const input = document.getElementById('quick-add-input');
+  btn.classList.toggle('listening', on);
+  const isIT = voiceLang() === 'it-IT';
+  input.placeholder = on ? (isIT ? 'Ti ascolto…' : 'Listening…') : 'es. benzina 15 22/09';
+}
+
+function updateLangPill() {
+  document.getElementById('btn-voice-lang').textContent = voiceLang() === 'it-IT' ? 'IT' : 'EN';
+}
+
+function setupVoice() {
+  const btn = document.getElementById('btn-voice');
+  const langBtn = document.getElementById('btn-voice-lang');
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { btn.style.display = 'none'; langBtn.style.display = 'none'; return; }
+
+  updateLangPill();
+  langBtn.addEventListener('click', () => {
+    DATA.voiceLang = voiceLang() === 'it-IT' ? 'en-US' : 'it-IT';
+    saveData();
+    updateLangPill();
+    if (listening) recognition.stop();
+  });
+
+  recognition = new SR();
+  recognition.lang = voiceLang();
+  recognition.interimResults = true;
+  recognition.continuous = false;
+
+  recognition.addEventListener('result', (ev) => {
+    let transcript = '';
+    for (const res of ev.results) transcript += res[0].transcript;
+    transcript = transcript.trim();
+    document.getElementById('quick-add-input').value = transcript;
+    applyParsedToQuickForm(transcript);
+  });
+  recognition.addEventListener('end', () => setListening(false));
+  recognition.addEventListener('error', (ev) => {
+    setListening(false);
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+      showToast('Consenti l\'accesso al microfono per dettare le spese');
+    } else if (ev.error === 'no-speech') {
+      showToast('Non ho sentito nulla, riprova');
+    }
+  });
+
+  btn.addEventListener('click', () => {
+    if (listening) { recognition.stop(); return; }
+    document.getElementById('quick-add-input').blur();
+    recognition.lang = voiceLang();
+    try { recognition.start(); setListening(true); } catch (e) {}
+  });
+}
+
 function openQuickAdd() {
   document.getElementById('form-quick-add').reset();
   document.getElementById('quick-add-input').value = '';
@@ -374,6 +495,7 @@ function openQuickAdd() {
   document.getElementById('quick-add-input').focus();
 }
 function closeQuickAdd() {
+  if (listening && recognition) recognition.stop();
   document.getElementById('modal-add').classList.add('hidden');
 }
 
@@ -457,16 +579,9 @@ function init() {
   document.getElementById('fab-add').addEventListener('click', openQuickAdd);
   document.getElementById('btn-cancel-add').addEventListener('click', closeQuickAdd);
   document.getElementById('quick-add-input').addEventListener('input', (ev) => {
-    const parsed = parseQuickInput(ev.target.value);
-    document.getElementById('quick-note').value = parsed.note;
-    if (parsed.amount != null) document.getElementById('quick-amount').value = parsed.amount;
-    if (parsed.date) document.getElementById('quick-date').value = parsed.date;
-    if (parsed.category) renderCategoryChips('quick-category-chips', parsed.category);
-    const cat = CATEGORIES.find(c => c.id === parsed.category);
-    document.getElementById('quick-preview').textContent = parsed.amount != null
-      ? `${euro(parsed.amount)} · ${cat ? cat.emoji + ' ' + cat.name : 'scegli categoria'} · ${formatDateShort(parsed.date)}`
-      : '';
+    applyParsedToQuickForm(ev.target.value);
   });
+  setupVoice();
   document.getElementById('form-quick-add').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const note = document.getElementById('quick-note').value.trim();
